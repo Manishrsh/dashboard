@@ -1,37 +1,46 @@
 import { create } from 'zustand';
-import { APINode, WorkflowEdge, Dashboard } from '../types/workflow';
+import { APINode, TextNode, ShapeNode, WorkflowNode, WorkflowEdge, Dashboard } from '../types/workflow';
 import { generateCurlCommand } from '../utils/curlGenerator';
 
 interface WorkflowStore {
   dashboards: Dashboard[];
   currentDashboardId: string | null;
-  selectedNode: APINode | null;
+  selectedNode: WorkflowNode | null;
   sidebarOpen: boolean;
+  currentUser: User;
+  
+  // Permission management
+  setCurrentUser: (user: User) => void;
+  canEditDashboard: (dashboardId: string) => boolean;
+  canViewDashboard: (dashboardId: string) => boolean;
   
   // Dashboard management
-  createDashboard: (name: string, description?: string) => void;
+  createDashboard: (name: string, description?: string, permissions?: 'edit' | 'view') => void;
   deleteDashboard: (id: string) => void;
   updateDashboard: (id: string, updates: Partial<Dashboard>) => void;
   setCurrentDashboard: (id: string) => void;
-  shareDashboard: (id: string) => string;
+  shareDashboard: (id: string, permissions?: 'edit' | 'view') => string;
   loadSharedDashboard: (shareId: string) => Dashboard | null;
+  loadSharedDashboardFromUrl: () => void;
   
   // Node management
-  setNodes: (nodes: APINode[]) => void;
+  setNodes: (nodes: WorkflowNode[]) => void;
   setEdges: (edges: WorkflowEdge[]) => void;
-  updateNode: (nodeId: string, data: Partial<APINode['data']>) => void;
-  addNode: (position: { x: number; y: number }) => void;
+  updateNode: (nodeId: string, data: Partial<WorkflowNode['data']>) => void;
+  addNode: (position: { x: number; y: number }, nodeType?: 'apiNode' | 'textNode' | 'shapeNode') => void;
   deleteNode: (nodeId: string) => void;
-  setSelectedNode: (node: APINode | null) => void;
+  addTextNode: (position: { x: number; y: number }) => void;
+  addShapeNode: (position: { x: number; y: number }) => void;
+  setSelectedNode: (node: WorkflowNode | null) => void;
   setSidebarOpen: (open: boolean) => void;
   
   // Getters
   getCurrentDashboard: () => Dashboard | null;
-  getCurrentNodes: () => APINode[];
+  getCurrentNodes: () => WorkflowNode[];
   getCurrentEdges: () => WorkflowEdge[];
 }
 
-const createDefaultNode = (id: string, position: { x: number; y: number }): APINode => ({
+const createDefaultAPINode = (id: string, position: { x: number; y: number }): APINode => ({
   id,
   type: 'apiNode',
   position,
@@ -53,6 +62,41 @@ const createDefaultNode = (id: string, position: { x: number; y: number }): APIN
   }
 });
 
+const createDefaultTextNode = (id: string, position: { x: number; y: number }): TextNode => ({
+  id,
+  type: 'textNode',
+  position,
+  data: {
+    text: 'Double-click to edit',
+    fontSize: 14,
+    fontWeight: 'normal',
+    color: '#374151',
+    backgroundColor: '#ffffff',
+    padding: 12,
+    borderRadius: 8,
+    textAlign: 'left',
+    width: 200,
+    height: 80,
+  }
+});
+
+const createDefaultShapeNode = (id: string, position: { x: number; y: number }): ShapeNode => ({
+  id,
+  type: 'shapeNode',
+  position,
+  data: {
+    shape: 'rectangle',
+    width: 120,
+    height: 80,
+    backgroundColor: '#3B82F6',
+    borderColor: '#1E40AF',
+    borderWidth: 2,
+    text: '',
+    textColor: '#ffffff',
+    fontSize: 14,
+  }
+});
+
 const generateShareId = (): string => {
   return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
 };
@@ -65,6 +109,8 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
       description: 'Primary API workflow',
       createdAt: new Date(),
       updatedAt: new Date(),
+      permissions: 'edit',
+      createdBy: 'user-1',
       nodes: [
         {
           id: 'node-1',
@@ -148,14 +194,62 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
   currentDashboardId: 'dashboard-1',
   selectedNode: null,
   sidebarOpen: false,
+  currentUser: {
+    id: 'user-1',
+    name: 'John Doe',
+    role: 'owner'
+  },
 
-  createDashboard: (name, description = '') => {
+  setCurrentUser: (user) => set({ currentUser: user }),
+
+  canEditDashboard: (dashboardId) => {
+    const { dashboards, currentUser } = get();
+    const dashboard = dashboards.find(d => d.id === dashboardId);
+    if (!dashboard) return false;
+    
+    // Owner can edit everything
+    if (currentUser.role === 'owner') return true;
+    
+    // Creator can edit their own dashboards
+    if (dashboard.createdBy === currentUser.id) return true;
+    
+    // Check if user is in allowed editors list
+    if (dashboard.allowedEditors?.includes(currentUser.id)) return true;
+    
+    // Check dashboard permissions
+    return dashboard.permissions === 'edit';
+  },
+
+  canViewDashboard: (dashboardId) => {
+    const { dashboards, currentUser } = get();
+    const dashboard = dashboards.find(d => d.id === dashboardId);
+    if (!dashboard) return false;
+    
+    // Everyone can view public dashboards
+    if (dashboard.isPublic) return true;
+    
+    // Owner can view everything
+    if (currentUser.role === 'owner') return true;
+    
+    // Creator can view their own dashboards
+    if (dashboard.createdBy === currentUser.id) return true;
+    
+    // Check if user is in allowed editors list
+    if (dashboard.allowedEditors?.includes(currentUser.id)) return true;
+    
+    return true; // Default allow view for now
+  },
+
+  createDashboard: (name, description = '', permissions = 'edit') => {
+    const { currentUser } = get();
     const newDashboard: Dashboard = {
       id: `dashboard-${Date.now()}`,
       name,
       description,
       createdAt: new Date(),
       updatedAt: new Date(),
+      permissions,
+      createdBy: currentUser.id,
       nodes: [],
       edges: []
     };
@@ -194,10 +288,17 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
 
   shareDashboard: (id) => {
     const shareId = generateShareId();
+    const updatedDashboard = {
+      shareId,
+      isPublic: true,
+      permissions: permissions || 'view',
+      updatedAt: new Date()
+    };
+    
     set(state => ({
       dashboards: state.dashboards.map(dashboard =>
         dashboard.id === id
-          ? { ...dashboard, shareId, isPublic: true, updatedAt: new Date() }
+          ? { ...dashboard, ...updatedDashboard }
           : dashboard
       )
     }));
@@ -209,15 +310,95 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
     return dashboards.find(d => d.shareId === shareId && d.isPublic) || null;
   },
 
+  loadSharedDashboardFromUrl: () => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const shareId = urlParams.get('share');
+    
+    if (shareId) {
+      const sharedDashboard = get().loadSharedDashboard(shareId);
+      if (sharedDashboard) {
+        set({ currentDashboardId: sharedDashboard.id });
+        return;
+      }
+      
+      // If dashboard not found locally, create a demo shared dashboard
+      const demoDashboard: Dashboard = {
+        id: `shared-${shareId}`,
+        name: 'Shared Workflow',
+        description: 'This is a shared workflow dashboard',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        permissions: 'view',
+        shareId: shareId,
+        isPublic: true,
+        createdBy: 'shared-user',
+        nodes: [
+          {
+            id: 'shared-node-1',
+            type: 'apiNode',
+            position: { x: 100, y: 100 },
+            data: {
+              name: 'Get User Profile',
+              endpoint: 'https://api.example.com/user/profile',
+              method: 'GET',
+              headers: { 'Authorization': 'Bearer token', 'Content-Type': 'application/json' },
+              payload: '',
+              curlCommand: '',
+              details: {
+                description: 'Fetches user profile information',
+                tags: ['user', 'profile', 'get'],
+                expectedResponse: '{"id": 1, "name": "John Doe", "email": "john@example.com"}',
+                notes: 'This endpoint requires authentication',
+                documentation: 'Returns user profile with basic information',
+                manualErrors: [
+                  {
+                    statusCode: 401,
+                    errorMessage: 'Unauthorized',
+                    description: 'Invalid or missing authentication token',
+                    solution: 'Check if Bearer token is valid and not expired'
+                  }
+                ]
+              }
+            }
+          },
+          {
+            id: 'shared-text-1',
+            type: 'textNode',
+            position: { x: 400, y: 50 },
+            data: {
+              text: 'This is a shared workflow\ndemonstrating API flow',
+              fontSize: 14,
+              fontWeight: 'semibold',
+              color: '#1f2937',
+              backgroundColor: '#fef3c7',
+              padding: 16,
+              borderRadius: 8,
+              textAlign: 'center',
+              width: 200,
+              height: 80,
+            }
+          }
+        ],
+        edges: []
+      };
+      
+      set(state => ({
+        dashboards: [...state.dashboards, demoDashboard],
+        currentDashboardId: demoDashboard.id
+      }));
+    }
+  },
   setNodes: (nodes) => {
     const { currentDashboardId } = get();
-    if (!currentDashboardId) return;
+    if (!currentDashboardId || !get().canEditDashboard(currentDashboardId)) return;
 
     const updatedNodes = nodes.map(node => ({
       ...node,
       data: {
         ...node.data,
-        curlCommand: generateCurlCommand(node.data)
+        ...(node.type === 'apiNode' ? {
+          curlCommand: generateCurlCommand(node.data as APINode['data'])
+        } : {})
       }
     }));
 
@@ -232,7 +413,7 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
 
   setEdges: (edges) => {
     const { currentDashboardId } = get();
-    if (!currentDashboardId) return;
+    if (!currentDashboardId || !get().canEditDashboard(currentDashboardId)) return;
 
     set(state => ({
       dashboards: state.dashboards.map(dashboard =>
@@ -245,7 +426,7 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
 
   updateNode: (nodeId, data) => {
     const { currentDashboardId } = get();
-    if (!currentDashboardId) return;
+    if (!currentDashboardId || !get().canEditDashboard(currentDashboardId)) return;
 
     set(state => ({
       dashboards: state.dashboards.map(dashboard => {
@@ -254,13 +435,16 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
         const updatedNodes = dashboard.nodes.map(node => {
           if (node.id === nodeId) {
             const updatedData = { ...node.data, ...data };
-            return {
+            const updatedNode = {
               ...node,
-              data: {
-                ...updatedData,
-                curlCommand: generateCurlCommand(updatedData)
-              }
+              data: updatedData
             };
+            
+            if (node.type === 'apiNode') {
+              (updatedNode.data as APINode['data']).curlCommand = generateCurlCommand(updatedData as APINode['data']);
+            }
+            
+            return updatedNode;
           }
           return node;
         });
@@ -273,12 +457,26 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
     }));
   },
 
-  addNode: (position) => {
+  addNode: (position, nodeType = 'apiNode') => {
     const { currentDashboardId } = get();
-    if (!currentDashboardId) return;
+    if (!currentDashboardId || !get().canEditDashboard(currentDashboardId)) return;
 
-    const newNode = createDefaultNode(`node-${Date.now()}`, position);
-    newNode.data.curlCommand = generateCurlCommand(newNode.data);
+    let newNode: WorkflowNode;
+    
+    switch (nodeType) {
+      case 'textNode':
+        newNode = createDefaultTextNode(`text-${Date.now()}`, position);
+        break;
+      case 'shapeNode':
+        newNode = createDefaultShapeNode(`shape-${Date.now()}`, position);
+        break;
+      default:
+        newNode = createDefaultAPINode(`node-${Date.now()}`, position);
+        if (newNode.type === 'apiNode') {
+          (newNode.data as APINode['data']).curlCommand = generateCurlCommand(newNode.data as APINode['data']);
+        }
+        break;
+    }
 
     set(state => ({
       dashboards: state.dashboards.map(dashboard =>
@@ -293,9 +491,17 @@ export const useWorkflowStore = create<WorkflowStore>((set, get) => ({
     }));
   },
 
+  addTextNode: (position) => {
+    get().addNode(position, 'textNode');
+  },
+
+  addShapeNode: (position) => {
+    get().addNode(position, 'shapeNode');
+  },
+
   deleteNode: (nodeId) => {
     const { currentDashboardId } = get();
-    if (!currentDashboardId) return;
+    if (!currentDashboardId || !get().canEditDashboard(currentDashboardId)) return;
 
     set(state => ({
       dashboards: state.dashboards.map(dashboard => {

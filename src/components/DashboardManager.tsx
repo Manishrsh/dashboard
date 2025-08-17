@@ -6,6 +6,9 @@ export const DashboardManager: React.FC = () => {
   const { 
     dashboards, 
     currentDashboardId, 
+    currentUser,
+    canEditDashboard,
+    canViewDashboard,
     createDashboard, 
     deleteDashboard, 
     updateDashboard, 
@@ -22,17 +25,21 @@ export const DashboardManager: React.FC = () => {
   const [shareModalId, setShareModalId] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [sharePermissions, setSharePermissions] = useState<'edit' | 'view'>('view');
+  const [newDashboardPermissions, setNewDashboardPermissions] = useState<'edit' | 'view'>('edit');
 
   const handleCreateDashboard = () => {
     if (newDashboardName.trim()) {
-      createDashboard(newDashboardName.trim(), newDashboardDescription.trim());
+      createDashboard(newDashboardName.trim(), newDashboardDescription.trim(), newDashboardPermissions);
       setNewDashboardName('');
       setNewDashboardDescription('');
+      setNewDashboardPermissions('edit');
       setShowCreateForm(false);
     }
   };
 
   const handleStartEdit = (dashboard: any) => {
+    if (!canEditDashboard(dashboard.id)) return;
     setEditingId(dashboard.id);
     setEditName(dashboard.name);
     setEditDescription(dashboard.description);
@@ -57,13 +64,14 @@ export const DashboardManager: React.FC = () => {
   };
 
   const handleDeleteDashboard = (id: string) => {
-    if (dashboards.length > 1 && confirm('Are you sure you want to delete this dashboard?')) {
+    if (dashboards.length > 1 && canEditDashboard(id) && confirm('Are you sure you want to delete this dashboard?')) {
       deleteDashboard(id);
     }
   };
 
   const handleShareDashboard = (id: string) => {
-    const shareId = shareDashboard(id);
+    if (!canEditDashboard(id)) return;
+    const shareId = shareDashboard(id, sharePermissions);
     const url = `${window.location.origin}${window.location.pathname}?share=${shareId}`;
     setShareUrl(url);
     setShareModalId(id);
@@ -96,7 +104,7 @@ export const DashboardManager: React.FC = () => {
 
           {/* Dashboard Tabs */}
           <div className="flex items-center space-x-1 overflow-x-auto">
-            {dashboards.map((dashboard) => (
+            {dashboards.filter(d => canViewDashboard(d.id)).map((dashboard) => (
               <div key={dashboard.id} className="flex-shrink-0">
                 {editingId === dashboard.id ? (
                   <div className="flex items-center space-x-2 bg-gray-50 p-2 rounded-lg">
@@ -145,9 +153,24 @@ export const DashboardManager: React.FC = () => {
                       {dashboard.description && (
                         <div className="text-xs text-gray-500 truncate">{dashboard.description}</div>
                       )}
+                      <div className="flex items-center space-x-2 mt-1">
+                        <span className={`text-xs px-2 py-0.5 rounded-full ${
+                          dashboard.permissions === 'edit' 
+                            ? 'bg-green-100 text-green-700' 
+                            : 'bg-blue-100 text-blue-700'
+                        }`}>
+                          {dashboard.permissions}
+                        </span>
+                        {dashboard.createdBy === currentUser.id && (
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
+                            Owner
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
+                      {canEditDashboard(dashboard.id) && (
+                        <button
                         onClick={(e) => {
                           e.stopPropagation();
                           handleShareDashboard(dashboard.id);
@@ -157,7 +180,9 @@ export const DashboardManager: React.FC = () => {
                       >
                         <Share2 className="w-3 h-3" />
                       </button>
-                      <button
+                      )}
+                      {canEditDashboard(dashboard.id) && (
+                        <button
                         onClick={(e) => {
                           e.stopPropagation();
                           handleStartEdit(dashboard);
@@ -166,7 +191,8 @@ export const DashboardManager: React.FC = () => {
                       >
                         <Edit2 className="w-3 h-3" />
                       </button>
-                      {dashboards.length > 1 && (
+                      )}
+                      {dashboards.length > 1 && canEditDashboard(dashboard.id) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -203,6 +229,14 @@ export const DashboardManager: React.FC = () => {
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                   placeholder="Description (optional)"
                 />
+                <select
+                  value={newDashboardPermissions}
+                  onChange={(e) => setNewDashboardPermissions(e.target.value as 'edit' | 'view')}
+                  className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  <option value="edit">Editable Dashboard</option>
+                  <option value="view">View-Only Dashboard</option>
+                </select>
                 <div className="flex items-center space-x-2">
                   <button
                     onClick={handleCreateDashboard}
@@ -238,6 +272,7 @@ export const DashboardManager: React.FC = () => {
                   setShareModalId(null);
                   setShareUrl('');
                   setCopied(false);
+                  setNewDashboardPermissions('edit');
                 }}
                 className="text-gray-400 hover:text-gray-600"
               >
@@ -247,8 +282,20 @@ export const DashboardManager: React.FC = () => {
             
             <div className="mb-4">
               <p className="text-sm text-gray-600 mb-3">
-                Share this dashboard with others using the link below. Anyone with this link can view the dashboard.
+                Share this dashboard with others using the link below. Anyone with this link can {sharePermissions === 'edit' ? 'edit' : 'view'} the dashboard.
               </p>
+              
+              <div className="mb-3">
+                <label className="block text-sm font-medium text-gray-700 mb-2">Share Permissions</label>
+                <select
+                  value={sharePermissions}
+                  onChange={(e) => setSharePermissions(e.target.value as 'edit' | 'view')}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  <option value="view">View Only</option>
+                  <option value="edit">Can Edit</option>
+                </select>
+              </div>
               
               <div className="flex items-center space-x-2">
                 <input
@@ -269,7 +316,7 @@ export const DashboardManager: React.FC = () => {
             
             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
               <p className="text-sm text-yellow-800">
-                <strong>Note:</strong> This dashboard is now publicly accessible. Anyone with the link can view it.
+                <strong>Note:</strong> This dashboard is now publicly accessible. Anyone with the link can {sharePermissions === 'edit' ? 'edit' : 'view'} it. Share this URL with your team members.
               </p>
             </div>
           </div>

@@ -13,9 +13,11 @@ const methodColors = {
 };
 
 export const CustomNode: React.FC<NodeProps<APINode['data']>> = ({ data, id }) => {
-  const { setSelectedNode, setSidebarOpen, deleteNode, getCurrentNodes } = useWorkflowStore();
+  const { setSelectedNode, setSidebarOpen, deleteNode, getCurrentNodes, canEditDashboard, currentDashboardId } = useWorkflowStore();
   const [showInfoPopup, setShowInfoPopup] = useState(false);
   const [showErrorPopup, setShowErrorPopup] = useState(false);
+  
+  const canEdit = currentDashboardId ? canEditDashboard(currentDashboardId) : false;
 
   const handleNodeClick = () => {
     const nodes = getCurrentNodes();
@@ -28,6 +30,7 @@ export const CustomNode: React.FC<NodeProps<APINode['data']>> = ({ data, id }) =
 
   const handleDelete = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!canEdit) return;
     deleteNode(id);
   };
 
@@ -74,18 +77,22 @@ export const CustomNode: React.FC<NodeProps<APINode['data']>> = ({ data, id }) =
               </div>
             </div>
             <div className="flex items-center space-x-1 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button
+              {canEdit && (
+                <button
                 onClick={handleNodeClick}
                 className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-blue-600 transition-colors"
               >
                 <Settings className="w-4 h-4" />
               </button>
-              <button
+              )}
+              {canEdit && (
+                <button
                 onClick={handleDelete}
                 className="p-1 hover:bg-gray-100 rounded text-gray-500 hover:text-red-600 transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
+              )}
             </div>
           </div>
           
